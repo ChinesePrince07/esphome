@@ -78,8 +78,10 @@ def test_run_preserves_result_when_cleanup_fails() -> None:
 
     def fake_run(main: Any) -> None:
         main.close()
-        # Emulate _runner delivering the result before cleanup raised.
+        # Emulate _runner delivering the result before cleanup raised. A
+        # None result must count as delivered too, hence the completed flag.
         runner.result = "ok"
+        runner.completed = True
         raise KeyboardInterrupt
 
     with patch("esphome.async_thread.asyncio.run", side_effect=fake_run):
@@ -88,6 +90,65 @@ def test_run_preserves_result_when_cleanup_fails() -> None:
     assert runner.event.is_set()
     assert runner.exception is None
     assert runner.result == "ok"
+
+
+def test_run_async_none_result_is_success() -> None:
+    """A coroutine legitimately returning None is not treated as a failure."""
+
+    async def coro() -> None:
+        return None
+
+    assert run_async(coro) is None
+
+
+def test_run_async_on_orphan_skips_none_result() -> None:
+    """A late None result completes cleanly without invoking on_orphan."""
+    orphaned: list[Any] = []
+    finished = threading.Event()
+    release = threading.Event()
+
+    async def coro() -> None:
+        await asyncio.get_running_loop().run_in_executor(None, release.wait)
+        finished.set()
+
+    with pytest.raises(TimeoutError):
+        run_async(coro, timeout=0.01, on_orphan=orphaned.append)
+
+    release.set()
+    assert finished.wait(5)
+    # Give the cleanup thread a moment to observe the completed runner.
+    time.sleep(0.05)
+    assert not orphaned
+
+
+def test_run_async_on_orphan_failure_is_contained(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An on_orphan callback that raises is logged, not propagated."""
+    released = threading.Event()
+    release = threading.Event()
+
+    def on_orphan(result: str) -> None:
+        released.set()
+        raise OSError("close failed")
+
+    async def coro() -> str:
+        await asyncio.get_running_loop().run_in_executor(None, release.wait)
+        return "late result"
+
+    with caplog.at_level("DEBUG", logger="esphome.async_thread"):
+        with pytest.raises(TimeoutError):
+            run_async(coro, timeout=0.01, on_orphan=on_orphan)
+
+        release.set()
+        assert released.wait(5)
+        deadline = time.monotonic() + 5
+        while (
+            "Error releasing orphaned result" not in caplog.text
+            and time.monotonic() < deadline
+        ):
+            time.sleep(0.01)
+        assert "Error releasing orphaned result" in caplog.text
 
 
 def test_run_async_on_orphan_releases_late_result() -> None:

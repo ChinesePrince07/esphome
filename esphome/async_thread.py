@@ -11,8 +11,11 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+import logging
 import threading
 from typing import cast
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class AsyncThreadRunner[T](threading.Thread):
@@ -32,11 +35,15 @@ class AsyncThreadRunner[T](threading.Thread):
         self._coro_factory = coro_factory
         self.result: T | None = None
         self.exception: BaseException | None = None
+        self.completed = False
         self.event = threading.Event()
 
     async def _runner(self) -> None:
         try:
             self.result = await self._coro_factory()
+            # Distinguishes a delivered result from "never ran", since None
+            # is a valid result value.
+            self.completed = True
         except BaseException as exc:  # noqa: BLE001  # pylint: disable=broad-except
             # Capture everything, including BaseException — otherwise a
             # cancellation or SystemExit would leave ``exception`` unset and
@@ -51,9 +58,9 @@ class AsyncThreadRunner[T](threading.Thread):
         except BaseException as exc:  # noqa: BLE001  # pylint: disable=broad-except
             # asyncio.run itself can fail before _runner executes (e.g. loop
             # creation under fd exhaustion); record it so waiters never hang.
-            # A failure during loop cleanup after _runner succeeded must not
-            # clobber the delivered result, hence the guard.
-            if self.exception is None and self.result is None:
+            # A failure during loop cleanup after the coroutine completed
+            # must not clobber the delivered result, hence the guard.
+            if self.exception is None and not self.completed:
                 self.exception = exc
         finally:
             self.event.set()
@@ -81,8 +88,17 @@ def run_async[T](
 
             def _cleanup() -> None:
                 runner.event.wait()
-                if runner.exception is None and (result := runner.result) is not None:
+                if not runner.completed:
+                    _LOGGER.debug(
+                        "Abandoned async operation failed: %s", runner.exception
+                    )
+                    return
+                if (result := runner.result) is None:
+                    return
+                try:
                     on_orphan(result)
+                except Exception:  # pylint: disable=broad-except
+                    _LOGGER.debug("Error releasing orphaned result", exc_info=True)
 
             threading.Thread(target=_cleanup, daemon=True).start()
         raise TimeoutError("Timed out waiting for async operation")
