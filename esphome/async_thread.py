@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 import threading
+from typing import cast
 
 
 class AsyncThreadRunner[T](threading.Thread):
@@ -21,15 +22,9 @@ class AsyncThreadRunner[T](threading.Thread):
     ``exception`` so ``event`` is always set — this prevents callers waiting
     on ``event`` from hanging forever when the coroutine crashes.
 
-    Typical usage::
-
-        runner = AsyncThreadRunner(lambda: my_coro(arg))
-        runner.start()
-        if not runner.event.wait(timeout=5.0):
-            ...  # timed out
-        if runner.exception is not None:
-            raise runner.exception
-        result = runner.result
+    Prefer :func:`run_async` for the common start/wait/raise sequence; use
+    this class directly only when partial results are needed after a timeout
+    (see ``esphome/zeroconf.py``).
     """
 
     def __init__(self, coro_factory: Callable[[], Awaitable[T]]) -> None:
@@ -51,3 +46,22 @@ class AsyncThreadRunner[T](threading.Thread):
 
     def run(self) -> None:
         asyncio.run(self._runner())
+
+
+def run_async[T](
+    coro_factory: Callable[[], Awaitable[T]], timeout: float | None = None
+) -> T:
+    """Run a coroutine in a daemon-thread event loop and return its result.
+
+    The result is available as soon as the coroutine completes; the loop's
+    cleanup cycle finishes in the background. Raises ``TimeoutError`` when
+    the coroutine does not complete within ``timeout`` seconds (the daemon
+    thread is abandoned and exits with the interpreter).
+    """
+    runner: AsyncThreadRunner[T] = AsyncThreadRunner(coro_factory)
+    runner.start()
+    if not runner.event.wait(timeout):
+        raise TimeoutError("Timed out waiting for async operation")
+    if (exc := runner.exception) is not None:
+        raise exc
+    return cast("T", runner.result)

@@ -3066,6 +3066,10 @@ def copy_files():
         if str(path).startswith("http"):
             import requests
 
+            from esphome.happy_eyeballs import ensure_happy_eyeballs
+
+            ensure_happy_eyeballs()
+
             CORE.relative_build_path(name).parent.mkdir(parents=True, exist_ok=True)
             content = requests.get(path, timeout=30).content
             CORE.relative_build_path(name).write_bytes(content)

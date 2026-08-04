@@ -14,8 +14,11 @@ import requests
 import esphome.config_validation as cv
 from esphome.const import CONF_FILE, CONF_TYPE, CONF_URL, __version__
 from esphome.core import CORE, EsphomeError, TimePeriodSeconds
+from esphome.happy_eyeballs import ensure_happy_eyeballs
 from esphome.helpers import write_file
 from esphome.types import ConfigType
+
+ensure_happy_eyeballs()
 
 _LOGGER = logging.getLogger(__name__)
 CODEOWNERS = ["@landonr"]
