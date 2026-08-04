@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from typing import Any
 from unittest.mock import patch
 
 import pytest
 
-from esphome.async_thread import run_async
+from esphome.async_thread import AsyncThreadRunner, run_async
 
 
 def test_run_async_returns_result() -> None:
@@ -67,33 +68,63 @@ def test_run_async_surfaces_loop_startup_failure() -> None:
         run_async(lambda: asyncio.sleep(0), timeout=5)
 
 
+def test_run_preserves_result_when_cleanup_fails() -> None:
+    """A loop-cleanup failure after success does not clobber the result."""
+
+    async def coro() -> str:
+        return "ok"
+
+    runner: AsyncThreadRunner[str] = AsyncThreadRunner(coro)
+
+    def fake_run(main: Any) -> None:
+        main.close()
+        # Emulate _runner delivering the result before cleanup raised.
+        runner.result = "ok"
+        raise KeyboardInterrupt
+
+    with patch("esphome.async_thread.asyncio.run", side_effect=fake_run):
+        runner.run()
+
+    assert runner.event.is_set()
+    assert runner.exception is None
+    assert runner.result == "ok"
+
+
 def test_run_async_on_orphan_releases_late_result() -> None:
     """A result produced after the timeout is handed to on_orphan."""
     orphaned: list[Any] = []
+    delivered = threading.Event()
+
+    def on_orphan(result: str) -> None:
+        orphaned.append(result)
+        delivered.set()
 
     async def coro() -> str:
-        await asyncio.sleep(0.2)
+        await asyncio.sleep(0.05)
         return "late result"
 
     with pytest.raises(TimeoutError):
-        run_async(coro, timeout=0.05, on_orphan=orphaned.append)
+        run_async(coro, timeout=0.01, on_orphan=on_orphan)
 
-    deadline = time.monotonic() + 5
-    while not orphaned and time.monotonic() < deadline:
-        time.sleep(0.01)
+    assert delivered.wait(5)
     assert orphaned == ["late result"]
 
 
 def test_run_async_on_orphan_skips_late_failure() -> None:
     """A late failure after the timeout is not handed to on_orphan."""
     orphaned: list[Any] = []
+    failed = threading.Event()
 
     async def coro() -> str:
-        await asyncio.sleep(0.1)
+        # Sleep past the caller's timeout so the failure is genuinely late.
+        await asyncio.sleep(0.05)
+        failed.set()
         raise ValueError("late failure")
 
     with pytest.raises(TimeoutError):
-        run_async(coro, timeout=0.02, on_orphan=orphaned.append)
+        run_async(coro, timeout=0.01, on_orphan=orphaned.append)
 
-    time.sleep(0.3)
+    assert failed.wait(5)
+    # Give the cleanup thread a moment to observe the failed runner.
+    time.sleep(0.05)
     assert not orphaned

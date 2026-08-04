@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import Generator
 import socket
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -34,6 +34,13 @@ def listener() -> Generator[tuple[str, int]]:
     server.close()
 
 
+@pytest.fixture
+def mock_gai(listener: tuple[str, int]) -> Generator[Any]:
+    """Resolve every host to two copies of the listener's address."""
+    with patch("socket.getaddrinfo", return_value=[_addr_info(*listener)] * 2) as mock:
+        yield mock
+
+
 def test_ensure_happy_eyeballs_patches_and_is_idempotent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -55,17 +62,14 @@ def test_ensure_happy_eyeballs_patches_and_is_idempotent(
 
 
 def test_connects_and_restores_socket_state(
-    create_connection: Any, listener: tuple[str, int]
+    create_connection: Any, listener: tuple[str, int], mock_gai: Any
 ) -> None:
     """The winning socket comes back blocking, with timeout and options set."""
-    addr_infos = [_addr_info(*listener), _addr_info(*listener)]
-
-    with patch("socket.getaddrinfo", return_value=addr_infos):
-        sock = create_connection(
-            ("example.com", listener[1]),
-            timeout=5,
-            socket_options=[(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)],
-        )
+    sock = create_connection(
+        ("example.com", listener[1]),
+        timeout=5,
+        socket_options=[(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)],
+    )
 
     try:
         assert sock.getpeername() == listener
@@ -89,12 +93,16 @@ def test_single_address_connects(
 
 
 def test_falls_back_to_working_address(
-    create_connection: Any, listener: tuple[str, int]
+    create_connection: Any, listener: tuple[str, int], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An unreachable first address does not block the working one."""
+    from esphome import happy_eyeballs
+
     # 192.0.2.1 (TEST-NET-1) blackholes or fails fast depending on the
     # network; either way the second address must win well within the
-    # timeout instead of waiting out the first.
+    # timeout instead of waiting out the first. A short stagger keeps the
+    # test's duration network independent.
+    monkeypatch.setattr(happy_eyeballs, "HAPPY_EYEBALLS_DELAY", 0.01)
     addr_infos = [_addr_info("192.0.2.1", 9), _addr_info(*listener)]
 
     with patch("socket.getaddrinfo", return_value=addr_infos):
@@ -107,13 +115,10 @@ def test_falls_back_to_working_address(
 
 
 def test_bracketed_ipv6_host_is_stripped(
-    create_connection: Any, listener: tuple[str, int]
+    create_connection: Any, listener: tuple[str, int], mock_gai: Any
 ) -> None:
     """A bracketed IPv6 literal is unbracketed before resolution."""
-    addr_infos = [_addr_info(*listener), _addr_info(*listener)]
-
-    with patch("socket.getaddrinfo", return_value=addr_infos) as mock_gai:
-        sock = create_connection(("[::1]", listener[1]), timeout=5)
+    sock = create_connection(("[::1]", listener[1]), timeout=5)
 
     try:
         assert mock_gai.call_args[0][0] == "::1"
@@ -123,17 +128,14 @@ def test_bracketed_ipv6_host_is_stripped(
 
 
 def test_source_address_is_bound(
-    create_connection: Any, listener: tuple[str, int]
+    create_connection: Any, listener: tuple[str, int], mock_gai: Any
 ) -> None:
     """The socket binds to the requested source address before connecting."""
-    addr_infos = [_addr_info(*listener), _addr_info(*listener)]
-
-    with patch("socket.getaddrinfo", return_value=addr_infos):
-        sock = create_connection(
-            ("example.com", listener[1]),
-            timeout=5,
-            source_address=("127.0.0.1", 0),
-        )
+    sock = create_connection(
+        ("example.com", listener[1]),
+        timeout=5,
+        source_address=("127.0.0.1", 0),
+    )
 
     try:
         assert sock.getsockname()[0] == "127.0.0.1"
@@ -142,15 +144,10 @@ def test_source_address_is_bound(
 
 
 def test_socket_factory_failure_closes_socket(
-    create_connection: Any, listener: tuple[str, int]
+    create_connection: Any, listener: tuple[str, int], mock_gai: Any
 ) -> None:
     """A bad socket option fails the connect instead of leaking sockets."""
-    addr_infos = [_addr_info(*listener), _addr_info(*listener)]
-
-    with (
-        patch("socket.getaddrinfo", return_value=addr_infos),
-        pytest.raises(OSError),
-    ):
+    with pytest.raises(OSError):
         create_connection(
             ("example.com", listener[1]),
             timeout=5,
@@ -159,13 +156,10 @@ def test_socket_factory_failure_closes_socket(
 
 
 def test_default_timeout_yields_blocking_socket(
-    create_connection: Any, listener: tuple[str, int]
+    create_connection: Any, listener: tuple[str, int], mock_gai: Any
 ) -> None:
     """Without an explicit timeout the socket follows the global default."""
-    addr_infos = [_addr_info(*listener), _addr_info(*listener)]
-
-    with patch("socket.getaddrinfo", return_value=addr_infos):
-        sock = create_connection(("example.com", listener[1]))
+    sock = create_connection(("example.com", listener[1]))
 
     try:
         assert sock.gettimeout() is socket.getdefaulttimeout()
@@ -224,7 +218,7 @@ def test_ensure_falls_back_to_stock_when_internals_move(
     monkeypatch.setattr(
         happy_eyeballs,
         "_make_create_connection",
-        lambda: (_ for _ in ()).throw(ImportError("gone")),
+        Mock(side_effect=ImportError("gone")),
     )
 
     ensure_happy_eyeballs()

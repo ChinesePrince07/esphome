@@ -51,7 +51,10 @@ class AsyncThreadRunner[T](threading.Thread):
         except BaseException as exc:  # noqa: BLE001  # pylint: disable=broad-except
             # asyncio.run itself can fail before _runner executes (e.g. loop
             # creation under fd exhaustion); record it so waiters never hang.
-            self.exception = exc
+            # A failure during loop cleanup after _runner succeeded must not
+            # clobber the delivered result, hence the guard.
+            if self.exception is None and self.result is None:
+                self.exception = exc
         finally:
             self.event.set()
 

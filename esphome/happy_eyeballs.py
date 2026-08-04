@@ -40,15 +40,19 @@ def ensure_happy_eyeballs() -> None:
 
     Idempotent; call before performing requests-based downloads.
     """
-    import urllib3.util.connection
-
-    if getattr(urllib3.util.connection.create_connection, "_esphome_patched", False):
-        return
-
     try:
+        import urllib3.util.connection
+
+        if getattr(
+            urllib3.util.connection.create_connection, "_esphome_patched", False
+        ):
+            return
+
         urllib3.util.connection.create_connection = _make_create_connection()
-    except (ImportError, AttributeError):  # urllib3 internals moved
-        _LOGGER.debug("Happy Eyeballs unavailable; using stock urllib3 connect")
+    except (ImportError, AttributeError) as err:  # urllib3 internals moved
+        _LOGGER.debug(
+            "Happy Eyeballs unavailable (%s); using stock urllib3 connect", err
+        )
 
 
 def _make_create_connection() -> Callable[..., socket.socket]:
@@ -112,8 +116,9 @@ def _make_create_connection() -> Callable[..., socket.socket]:
         wait = (
             None if connect_timeout is None else connect_timeout + _THREAD_WAIT_BUFFER
         )
-        # on_orphan closes a socket the abandoned thread wins after the outer
-        # timeout, so a starved event loop cannot leak a live connection.
+        # on_orphan closes any socket the abandoned thread wins after the
+        # outer timeout, so a starved event loop cannot leak a live
+        # connection.
         sock = run_async(connect, timeout=wait, on_orphan=socket.socket.close)
         # aiohappyeyeballs leaves the winning socket non-blocking; restore the
         # blocking-with-timeout behavior urllib3 callers expect.
