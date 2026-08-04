@@ -13,12 +13,16 @@ import pytest
 from esphome.async_thread import AsyncThreadRunner, run_async
 
 
-def _join_cleanup_threads() -> None:
-    """Wait for any orphan-cleanup threads so their effects are final."""
-    for thread in threading.enumerate():
-        if thread.name == "async-orphan-cleanup":
-            thread.join(5)
-            assert not thread.is_alive()
+def _cleanup_threads() -> set[threading.Thread]:
+    """Return the currently live orphan-cleanup threads."""
+    return {t for t in threading.enumerate() if t.name == "async-orphan-cleanup"}
+
+
+def _join_new_cleanup_threads(before: set[threading.Thread]) -> None:
+    """Wait for cleanup threads spawned since ``before`` to finish."""
+    for thread in _cleanup_threads() - before:
+        thread.join(5)
+        assert not thread.is_alive()
 
 
 def test_run_async_returns_result() -> None:
@@ -55,13 +59,17 @@ def test_run_async_propagates_base_exception() -> None:
 
 
 def test_run_async_timeout() -> None:
-    """A coroutine that never finishes raises TimeoutError after timeout."""
+    """A coroutine that does not finish in time raises TimeoutError."""
+    release = threading.Event()
 
     async def coro() -> None:
-        await asyncio.sleep(60)
+        await asyncio.get_running_loop().run_in_executor(None, release.wait)
 
     with pytest.raises(TimeoutError):
         run_async(coro, timeout=0.05)
+
+    # Unblock the abandoned runner so its cleanup thread exits promptly.
+    release.set()
 
 
 def test_run_async_surfaces_loop_startup_failure() -> None:
@@ -125,13 +133,35 @@ def test_run_async_on_orphan_skips_none_result() -> None:
         await asyncio.get_running_loop().run_in_executor(None, release.wait)
         finished.set()
 
+    before = _cleanup_threads()
     with pytest.raises(TimeoutError):
         run_async(coro, timeout=0.01, on_orphan=orphaned.append)
 
     release.set()
     assert finished.wait(5)
-    _join_cleanup_threads()
+    _join_new_cleanup_threads(before)
     assert not orphaned
+
+
+def test_late_failure_without_on_orphan_is_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An abandoned thread's real error leaves a debug trace."""
+    release = threading.Event()
+
+    async def coro() -> str:
+        await asyncio.get_running_loop().run_in_executor(None, release.wait)
+        raise ValueError("the real cause")
+
+    before = _cleanup_threads()
+    with caplog.at_level("DEBUG", logger="esphome.async_thread"):
+        with pytest.raises(TimeoutError):
+            run_async(coro, timeout=0.01)
+
+        release.set()
+        _join_new_cleanup_threads(before)
+        assert "Abandoned async operation failed" in caplog.text
+        assert "the real cause" in caplog.text
 
 
 def test_run_async_on_orphan_failure_is_contained(
@@ -202,10 +232,11 @@ def test_run_async_on_orphan_skips_late_failure() -> None:
         failed.set()
         raise ValueError("late failure")
 
+    before = _cleanup_threads()
     with pytest.raises(TimeoutError):
         run_async(coro, timeout=0.01, on_orphan=orphaned.append)
 
     release.set()
     assert failed.wait(5)
-    _join_cleanup_threads()
+    _join_new_cleanup_threads(before)
     assert not orphaned

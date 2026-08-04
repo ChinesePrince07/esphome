@@ -89,25 +89,24 @@ def run_async[T](
     runner: AsyncThreadRunner[T] = AsyncThreadRunner(coro_factory)
     runner.start()
     if not runner.event.wait(timeout):
-        if on_orphan is not None:
 
-            def _cleanup() -> None:
-                runner.event.wait()
-                if not runner.completed:
-                    _LOGGER.debug(
-                        "Abandoned async operation failed: %s", runner.exception
-                    )
-                    return
-                if (result := runner.result) is None:
-                    return
-                try:
-                    on_orphan(result)
-                except Exception:  # pylint: disable=broad-except
-                    _LOGGER.debug("Error releasing orphaned result", exc_info=True)
+        def _cleanup() -> None:
+            runner.event.wait()
+            if not runner.completed:
+                # The only place an abandoned thread's real error surfaces;
+                # without it a late failure hides behind the TimeoutError.
+                _LOGGER.debug("Abandoned async operation failed: %s", runner.exception)
+                return
+            if on_orphan is None or (result := runner.result) is None:
+                return
+            try:
+                on_orphan(result)
+            except Exception:  # pylint: disable=broad-except
+                _LOGGER.debug("Error releasing orphaned result", exc_info=True)
 
-            threading.Thread(
-                target=_cleanup, daemon=True, name="async-orphan-cleanup"
-            ).start()
+        threading.Thread(
+            target=_cleanup, daemon=True, name="async-orphan-cleanup"
+        ).start()
         raise TimeoutError("Timed out waiting for async operation")
     if (exc := runner.exception) is not None:
         raise exc
