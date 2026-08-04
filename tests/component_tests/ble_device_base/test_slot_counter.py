@@ -26,7 +26,10 @@ def _define_value(name: str) -> str | None:
 
 @pytest.mark.parametrize(
     ("config", "define"),
-    [("bk72xx_tracker.yaml", "BK72XX_BLE_SCAN_LISTENER_COUNT")],
+    [
+        ("bk72xx_tracker.yaml", "BK72XX_BLE_SCAN_LISTENER_COUNT"),
+        ("rp2_tracker.yaml", "RP2040_BLE_SCAN_LISTENER_COUNT"),
+    ],
 )
 def test_tracker_requests_one_slot(
     config: str,
@@ -46,7 +49,10 @@ def test_tracker_requests_one_slot(
 
 @pytest.mark.parametrize(
     ("config", "define"),
-    [("bk72xx_controller_only.yaml", "BK72XX_BLE_SCAN_LISTENER_COUNT")],
+    [
+        ("bk72xx_controller_only.yaml", "BK72XX_BLE_SCAN_LISTENER_COUNT"),
+        ("rp2_controller_only.yaml", "RP2040_BLE_SCAN_LISTENER_COUNT"),
+    ],
 )
 def test_controller_only_emits_no_count(
     config: str,
