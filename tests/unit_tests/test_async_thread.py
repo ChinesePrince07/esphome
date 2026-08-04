@@ -94,18 +94,23 @@ def test_run_async_on_orphan_releases_late_result() -> None:
     """A result produced after the timeout is handed to on_orphan."""
     orphaned: list[Any] = []
     delivered = threading.Event()
+    release = threading.Event()
 
     def on_orphan(result: str) -> None:
         orphaned.append(result)
         delivered.set()
 
     async def coro() -> str:
-        await asyncio.sleep(0.05)
+        # Block until the test has observed the timeout, so the result is
+        # guaranteed to arrive late no matter how slowly the runner is
+        # scheduled.
+        await asyncio.get_running_loop().run_in_executor(None, release.wait)
         return "late result"
 
     with pytest.raises(TimeoutError):
         run_async(coro, timeout=0.01, on_orphan=on_orphan)
 
+    release.set()
     assert delivered.wait(5)
     assert orphaned == ["late result"]
 
@@ -114,16 +119,19 @@ def test_run_async_on_orphan_skips_late_failure() -> None:
     """A late failure after the timeout is not handed to on_orphan."""
     orphaned: list[Any] = []
     failed = threading.Event()
+    release = threading.Event()
 
     async def coro() -> str:
-        # Sleep past the caller's timeout so the failure is genuinely late.
-        await asyncio.sleep(0.05)
+        # Block until the test has observed the timeout, so the failure is
+        # guaranteed to arrive late.
+        await asyncio.get_running_loop().run_in_executor(None, release.wait)
         failed.set()
         raise ValueError("late failure")
 
     with pytest.raises(TimeoutError):
         run_async(coro, timeout=0.01, on_orphan=orphaned.append)
 
+    release.set()
     assert failed.wait(5)
     # Give the cleanup thread a moment to observe the failed runner.
     time.sleep(0.05)
