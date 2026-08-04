@@ -29,6 +29,19 @@ def test_run_async_propagates_exception() -> None:
         run_async(coro)
 
 
+def test_run_async_propagates_base_exception() -> None:
+    """A BaseException from the coroutine surfaces instead of a None result."""
+
+    class Boom(BaseException):
+        pass
+
+    async def coro() -> None:
+        raise Boom
+
+    with pytest.raises(Boom):
+        run_async(coro)
+
+
 def test_run_async_timeout() -> None:
     """A coroutine that never finishes raises TimeoutError after timeout."""
 

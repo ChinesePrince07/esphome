@@ -16,6 +16,7 @@ on a daemon-thread event loop via ``run_async`` so callers stay synchronous.
 from __future__ import annotations
 
 import asyncio
+import logging
 import socket
 from typing import TYPE_CHECKING, Any
 
@@ -23,6 +24,8 @@ from esphome.async_thread import run_async
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+_LOGGER = logging.getLogger(__name__)
 
 # RFC 8305 recommended delay between staggered connection attempts.
 HAPPY_EYEBALLS_DELAY = 0.25
@@ -42,7 +45,10 @@ def ensure_happy_eyeballs() -> None:
     if getattr(urllib3.util.connection.create_connection, "_esphome_patched", False):
         return
 
-    urllib3.util.connection.create_connection = _make_create_connection()
+    try:
+        urllib3.util.connection.create_connection = _make_create_connection()
+    except (ImportError, AttributeError):  # urllib3 internals moved
+        _LOGGER.debug("Happy Eyeballs unavailable; using stock urllib3 connect")
 
 
 def _make_create_connection() -> Callable[..., socket.socket]:
@@ -72,6 +78,10 @@ def _make_create_connection() -> Callable[..., socket.socket]:
         addr_infos = socket.getaddrinfo(
             host, port, allowed_gai_family(), socket.SOCK_STREAM
         )
+        if not addr_infos:
+            # Match stock urllib3 so the failure stays inside the
+            # requests exception hierarchy.
+            raise OSError("getaddrinfo returns an empty list")
         connect_timeout = (
             socket.getdefaulttimeout() if timeout is _DEFAULT_TIMEOUT else timeout
         )
