@@ -112,7 +112,9 @@ def _make_create_connection() -> Callable[..., socket.socket]:
         wait = (
             None if connect_timeout is None else connect_timeout + _THREAD_WAIT_BUFFER
         )
-        sock = run_async(connect, timeout=wait)
+        # on_orphan closes a socket the abandoned thread wins after the outer
+        # timeout, so a starved event loop cannot leak a live connection.
+        sock = run_async(connect, timeout=wait, on_orphan=socket.socket.close)
         # aiohappyeyeballs leaves the winning socket non-blocking; restore the
         # blocking-with-timeout behavior urllib3 callers expect.
         sock.settimeout(connect_timeout)

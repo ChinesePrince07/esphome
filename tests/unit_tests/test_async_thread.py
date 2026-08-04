@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import time
+from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -50,3 +53,47 @@ def test_run_async_timeout() -> None:
 
     with pytest.raises(TimeoutError):
         run_async(coro, timeout=0.05)
+
+
+def test_run_async_surfaces_loop_startup_failure() -> None:
+    """A failure before the coroutine runs raises instead of hanging."""
+    with (
+        patch(
+            "esphome.async_thread.asyncio.run",
+            side_effect=OSError("no fds for the event loop"),
+        ),
+        pytest.raises(OSError, match="no fds"),
+    ):
+        run_async(lambda: asyncio.sleep(0), timeout=5)
+
+
+def test_run_async_on_orphan_releases_late_result() -> None:
+    """A result produced after the timeout is handed to on_orphan."""
+    orphaned: list[Any] = []
+
+    async def coro() -> str:
+        await asyncio.sleep(0.2)
+        return "late result"
+
+    with pytest.raises(TimeoutError):
+        run_async(coro, timeout=0.05, on_orphan=orphaned.append)
+
+    deadline = time.monotonic() + 5
+    while not orphaned and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert orphaned == ["late result"]
+
+
+def test_run_async_on_orphan_skips_late_failure() -> None:
+    """A late failure after the timeout is not handed to on_orphan."""
+    orphaned: list[Any] = []
+
+    async def coro() -> str:
+        await asyncio.sleep(0.1)
+        raise ValueError("late failure")
+
+    with pytest.raises(TimeoutError):
+        run_async(coro, timeout=0.02, on_orphan=orphaned.append)
+
+    time.sleep(0.3)
+    assert not orphaned

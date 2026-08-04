@@ -46,22 +46,42 @@ class AsyncThreadRunner[T](threading.Thread):
             self.event.set()
 
     def run(self) -> None:
-        asyncio.run(self._runner())
+        try:
+            asyncio.run(self._runner())
+        except BaseException as exc:  # noqa: BLE001  # pylint: disable=broad-except
+            # asyncio.run itself can fail before _runner executes (e.g. loop
+            # creation under fd exhaustion); record it so waiters never hang.
+            self.exception = exc
+        finally:
+            self.event.set()
 
 
 def run_async[T](
-    coro_factory: Callable[[], Awaitable[T]], timeout: float | None = None
+    coro_factory: Callable[[], Awaitable[T]],
+    timeout: float | None = None,
+    on_orphan: Callable[[T], None] | None = None,
 ) -> T:
     """Run a coroutine in a daemon-thread event loop and return its result.
 
     The result is available as soon as the coroutine completes; the loop's
     cleanup cycle finishes in the background. Raises ``TimeoutError`` when
     the coroutine does not complete within ``timeout`` seconds (the daemon
-    thread is abandoned and exits with the interpreter).
+    thread is abandoned and exits with the interpreter). If ``on_orphan`` is
+    given it is called with the result should the abandoned thread produce
+    one after the timeout, so resources (e.g. a connected socket) can be
+    released instead of leaking.
     """
     runner: AsyncThreadRunner[T] = AsyncThreadRunner(coro_factory)
     runner.start()
     if not runner.event.wait(timeout):
+        if on_orphan is not None:
+
+            def _cleanup() -> None:
+                runner.event.wait()
+                if runner.exception is None and (result := runner.result) is not None:
+                    on_orphan(result)
+
+            threading.Thread(target=_cleanup, daemon=True).start()
         raise TimeoutError("Timed out waiting for async operation")
     if (exc := runner.exception) is not None:
         raise exc
