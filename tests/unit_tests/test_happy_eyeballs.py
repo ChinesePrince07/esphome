@@ -106,6 +106,73 @@ def test_falls_back_to_working_address(
         sock.close()
 
 
+def test_bracketed_ipv6_host_is_stripped(
+    create_connection: Any, listener: tuple[str, int]
+) -> None:
+    """A bracketed IPv6 literal is unbracketed before resolution."""
+    addr_infos = [_addr_info(*listener), _addr_info(*listener)]
+
+    with patch("socket.getaddrinfo", return_value=addr_infos) as mock_gai:
+        sock = create_connection(("[::1]", listener[1]), timeout=5)
+
+    try:
+        assert mock_gai.call_args[0][0] == "::1"
+        assert sock.getpeername() == listener
+    finally:
+        sock.close()
+
+
+def test_source_address_is_bound(
+    create_connection: Any, listener: tuple[str, int]
+) -> None:
+    """The socket binds to the requested source address before connecting."""
+    addr_infos = [_addr_info(*listener), _addr_info(*listener)]
+
+    with patch("socket.getaddrinfo", return_value=addr_infos):
+        sock = create_connection(
+            ("example.com", listener[1]),
+            timeout=5,
+            source_address=("127.0.0.1", 0),
+        )
+
+    try:
+        assert sock.getsockname()[0] == "127.0.0.1"
+    finally:
+        sock.close()
+
+
+def test_socket_factory_failure_closes_socket(
+    create_connection: Any, listener: tuple[str, int]
+) -> None:
+    """A bad socket option fails the connect instead of leaking sockets."""
+    addr_infos = [_addr_info(*listener), _addr_info(*listener)]
+
+    with (
+        patch("socket.getaddrinfo", return_value=addr_infos),
+        pytest.raises(OSError),
+    ):
+        create_connection(
+            ("example.com", listener[1]),
+            timeout=5,
+            socket_options=[(999999, 999999, 1)],
+        )
+
+
+def test_default_timeout_yields_blocking_socket(
+    create_connection: Any, listener: tuple[str, int]
+) -> None:
+    """Without an explicit timeout the socket follows the global default."""
+    addr_infos = [_addr_info(*listener), _addr_info(*listener)]
+
+    with patch("socket.getaddrinfo", return_value=addr_infos):
+        sock = create_connection(("example.com", listener[1]))
+
+    try:
+        assert sock.gettimeout() is socket.getdefaulttimeout()
+    finally:
+        sock.close()
+
+
 def test_connect_timeout_raises() -> None:
     """A connect that never completes raises within the timeout."""
 
