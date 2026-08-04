@@ -62,6 +62,11 @@ class AsyncThreadRunner[T](threading.Thread):
             # must not clobber the delivered result, hence the guard.
             if self.exception is None and not self.completed:
                 self.exception = exc
+            else:
+                _LOGGER.debug(
+                    "Event loop teardown failed after result delivered",
+                    exc_info=True,
+                )
         finally:
             self.event.set()
 

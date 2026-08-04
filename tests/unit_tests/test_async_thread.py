@@ -68,8 +68,10 @@ def test_run_async_surfaces_loop_startup_failure() -> None:
         run_async(lambda: asyncio.sleep(0), timeout=5)
 
 
-def test_run_preserves_result_when_cleanup_fails() -> None:
-    """A loop-cleanup failure after success does not clobber the result."""
+def test_run_preserves_result_when_cleanup_fails(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A loop-cleanup failure after success is logged, not raised."""
 
     async def coro() -> str:
         return "ok"
@@ -84,12 +86,16 @@ def test_run_preserves_result_when_cleanup_fails() -> None:
         runner.completed = True
         raise KeyboardInterrupt
 
-    with patch("esphome.async_thread.asyncio.run", side_effect=fake_run):
+    with (
+        caplog.at_level("DEBUG", logger="esphome.async_thread"),
+        patch("esphome.async_thread.asyncio.run", side_effect=fake_run),
+    ):
         runner.run()
 
     assert runner.event.is_set()
     assert runner.exception is None
     assert runner.result == "ok"
+    assert "teardown failed after result delivered" in caplog.text
 
 
 def test_run_async_none_result_is_success() -> None:
