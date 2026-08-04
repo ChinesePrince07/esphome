@@ -225,9 +225,7 @@ def test_ensure_falls_back_to_stock_when_internals_move(
     assert urllib3.util.connection.create_connection is stock
 
 
-def test_requests_routes_through_shim(
-    monkeypatch: pytest.MonkeyPatch, listener: tuple[str, int]
-) -> None:
+def test_requests_routes_through_shim(monkeypatch: pytest.MonkeyPatch) -> None:
     """Patching urllib3's create_connection actually reroutes requests."""
     from http.server import BaseHTTPRequestHandler, HTTPServer
     import threading
