@@ -57,3 +57,36 @@ def test_controller_only_emits_no_count(
     """No consumer, no define — the guarded listener storage compiles out."""
     generate_main(component_config_path(config))
     assert _define_value(define) is None
+
+
+def test_esp32_tracker_handler_counts(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    """A bare tracker registers its four esp32_ble handlers and nothing else."""
+    generate_main(component_config_path("esp32_tracker_only.yaml"))
+    assert _define_value("ESPHOME_ESP32_BLE_GAP_EVENT_HANDLER_COUNT") == "1"
+    assert _define_value("ESPHOME_ESP32_BLE_GAP_SCAN_EVENT_HANDLER_COUNT") == "1"
+    assert _define_value("ESPHOME_ESP32_BLE_GATTC_EVENT_HANDLER_COUNT") == "1"
+    assert _define_value("ESPHOME_ESP32_BLE_BLE_STATUS_EVENT_HANDLER_COUNT") == "1"
+    assert _define_value("ESPHOME_ESP32_BLE_GATTS_EVENT_HANDLER_COUNT") is None
+    # No consumer subscribed to scanner state, so the storage compiles out.
+    assert (
+        _define_value("ESPHOME_ESP32_BLE_TRACKER_SCANNER_STATE_LISTENER_COUNT") is None
+    )
+    assert _define_value("ESPHOME_ESP32_BLE_TRACKER_LISTENER_COUNT") is None
+    assert _define_value("ESPHOME_ESP32_BLE_TRACKER_CLIENT_COUNT") is None
+
+
+def test_esp32_bluetooth_proxy_requests_scanner_state_slot(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    """The proxy requests one scanner state slot, one raw listener slot and a
+    client slot per connection (three by default with active: true)."""
+    generate_main(component_config_path("esp32_bluetooth_proxy.yaml"))
+    assert (
+        _define_value("ESPHOME_ESP32_BLE_TRACKER_SCANNER_STATE_LISTENER_COUNT") == "1"
+    )
+    assert _define_value("ESPHOME_ESP32_BLE_TRACKER_LISTENER_COUNT") == "1"
+    assert _define_value("ESPHOME_ESP32_BLE_TRACKER_CLIENT_COUNT") == "3"
