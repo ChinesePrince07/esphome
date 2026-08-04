@@ -13,6 +13,14 @@ import pytest
 from esphome.async_thread import AsyncThreadRunner, run_async
 
 
+def _join_cleanup_threads() -> None:
+    """Wait for any orphan-cleanup threads so their effects are final."""
+    for thread in threading.enumerate():
+        if thread.name == "async-orphan-cleanup":
+            thread.join(5)
+            assert not thread.is_alive()
+
+
 def test_run_async_returns_result() -> None:
     """The coroutine's result is returned to the sync caller."""
 
@@ -122,8 +130,7 @@ def test_run_async_on_orphan_skips_none_result() -> None:
 
     release.set()
     assert finished.wait(5)
-    # Give the cleanup thread a moment to observe the completed runner.
-    time.sleep(0.05)
+    _join_cleanup_threads()
     assert not orphaned
 
 
@@ -200,6 +207,5 @@ def test_run_async_on_orphan_skips_late_failure() -> None:
 
     release.set()
     assert failed.wait(5)
-    # Give the cleanup thread a moment to observe the failed runner.
-    time.sleep(0.05)
+    _join_cleanup_threads()
     assert not orphaned

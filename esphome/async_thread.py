@@ -105,7 +105,9 @@ def run_async[T](
                 except Exception:  # pylint: disable=broad-except
                     _LOGGER.debug("Error releasing orphaned result", exc_info=True)
 
-            threading.Thread(target=_cleanup, daemon=True).start()
+            threading.Thread(
+                target=_cleanup, daemon=True, name="async-orphan-cleanup"
+            ).start()
         raise TimeoutError("Timed out waiting for async operation")
     if (exc := runner.exception) is not None:
         raise exc
